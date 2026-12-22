@@ -1,0 +1,30 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: demo-isolation
+spec:
+  podSelector:
+    matchLabels:
+      app: demo
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              access: demo-client
+      ports:
+        - protocol: TCP
+          port: 8080
+  egress: []
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: workload-budget
+spec:
+  hard:
+    pods: "12"
+    requests.cpu: "2"
+    requests.memory: 2Gi
+    limits.cpu: "6"
+    limits.memory: 4Gi
