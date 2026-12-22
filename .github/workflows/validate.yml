@@ -1,0 +1,40 @@
+name: Cloud-native validation
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  lab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m unittest discover -s tests -v
+      - uses: helm/kind-action@v1
+        with:
+          cluster_name: cloud-demo
+      - run: |
+          kubectl kustomize k8s/overlays/dev > /tmp/dev.yaml
+          kubectl kustomize k8s/overlays/prod > /tmp/prod.yaml
+          docker build -t cloud-native-demo:local .
+          kind load docker-image cloud-native-demo:local --name cloud-demo
+          kubectl --context kind-cloud-demo apply -f /tmp/dev.yaml
+          kubectl --context kind-cloud-demo -n cloud-demo rollout status deployment/demo --timeout=180s
+      - name: HTTP smoke test
+        run: |
+          kubectl --context kind-cloud-demo -n cloud-demo port-forward svc/demo 8080:80 >/tmp/forward.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          curl --fail --retry 15 --retry-connrefused --retry-delay 1 http://127.0.0.1:8080/healthz
+          curl --fail http://127.0.0.1:8080/ | python -c 'import json,sys; assert json.load(sys.stdin)["environment"] == "dev"'
+          curl --fail http://127.0.0.1:8080/metrics | grep '^demo_requests_total '
+      - name: Diagnostics
+        if: failure()
+        run: |
+          kubectl --context kind-cloud-demo -n cloud-demo get pods,events || true
+          kubectl --context kind-cloud-demo -n cloud-demo logs -l app=demo --tail=50 || true
